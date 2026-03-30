@@ -1,0 +1,156 @@
+"use client";
+
+import { useState } from "react";
+import { CalendarDays, MapPin, ArrowRight, Copy, Check } from "lucide-react";
+import Link from "next/link";
+
+export type TripRole = "ADMIN" | "MEMBER";
+
+type TripCardProps = {
+  id: string;
+  title: string;
+  destinationName: string;
+  startDate: string;
+  endDate: string;
+  inviteCode: string;
+  role: TripRole;
+  status: string;
+  statusColor?: "rose" | "teal" | "slate";
+};
+
+export default function TripCard({
+  id,
+  title,
+  destinationName,
+  startDate,
+  endDate,
+  inviteCode,
+  role,
+  status,
+  statusColor = "rose",
+}: TripCardProps) {
+  const [copied, setCopied] = useState(false);
+
+  const isAdmin = role === "ADMIN";
+
+  const cardStyles = {
+    rose: {
+      status: "bg-rose-100 text-rose-500",
+      header: "bg-gradient-to-br from-rose-400 to-orange-400",
+      hover: "group-hover:text-rose-500",
+      button: "hover:bg-rose-500 hover:shadow-rose-500/20",
+      roleBadge: "bg-gradient-to-r from-rose-500 to-orange-400 text-white",
+      icon: "text-orange-500",
+    },
+    teal: {
+      status: "bg-teal-100 text-teal-700",
+      header: "bg-gradient-to-br from-teal-400 to-emerald-500",
+      hover: "group-hover:text-teal-600",
+      button: "hover:border-teal-500 hover:text-teal-600",
+      roleBadge: "bg-white/90 text-slate-700 border border-slate-200",
+      icon: "text-teal-500",
+    },
+    slate: {
+      status: "bg-slate-200 text-slate-600",
+      header: "bg-gradient-to-br from-indigo-400 to-purple-500",
+      hover: "group-hover:text-indigo-600",
+      button: "hover:border-indigo-400 hover:text-indigo-600",
+      roleBadge: "bg-slate-800 text-white",
+      icon: "text-indigo-400",
+    },
+  };
+
+  const styles = cardStyles[statusColor];
+
+  async function handleCopyInviteCode() {
+    try {
+      await navigator.clipboard.writeText(inviteCode);
+      setCopied(true);
+
+      setTimeout(() => {
+        setCopied(false);
+      }, 1500);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <article className="group relative flex h-full flex-col overflow-hidden rounded-3xl border border-white/80 bg-white/65 shadow-[0_8px_32px_rgba(0,0,0,0.04)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl">
+      <div
+        className={`absolute right-5 top-5 z-20 rounded-full px-4 py-1.5 text-xs font-bold shadow-lg ${styles.roleBadge}`}
+      >
+        {role}
+      </div>
+
+      <div className="relative h-32 overflow-hidden">
+        <div
+          className={`absolute inset-0 ${styles.header} transition-transform duration-500 group-hover:scale-105`}
+        />
+      </div>
+
+      <div className="-mt-4 flex flex-grow flex-col rounded-t-3xl bg-white/40 p-6">
+        <div className="mb-3 flex justify-between">
+          <span
+            className={`rounded-md px-3 py-1 text-xs font-extrabold ${styles.status}`}
+          >
+            {status}
+          </span>
+        </div>
+
+        <h3
+          className={`mb-1 line-clamp-1 text-2xl font-extrabold text-slate-900 transition-colors ${styles.hover}`}
+        >
+          {title}
+        </h3>
+
+        <div className="mb-5 flex items-center text-sm font-medium text-slate-500">
+          <MapPin size={16} className={`mr-2 ${styles.icon}`} />
+          <span>{destinationName}</span>
+        </div>
+
+        <div className="mb-5 rounded-2xl border border-white/80 bg-white/70 p-4">
+          <div className="mb-2 flex items-center justify-between text-sm font-bold text-slate-700">
+            <span>{startDate}</span>
+            <div className="mx-3 flex-grow border-t-2 border-dashed border-slate-200" />
+            <span>{endDate}</span>
+          </div>
+
+          <div className="flex items-center justify-center gap-2 text-xs font-medium text-slate-500">
+            <CalendarDays size={14} />
+            {isAdmin ? "Tu administrezi acest trip" : "Participi la acest trip"}
+          </div>
+        </div>
+
+        <div className="mt-auto pt-2">
+          <div className="mb-4 flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/80 p-2.5">
+            <div className="text-xs font-bold uppercase text-slate-500">
+              Cod Invitație
+            </div>
+
+            <button
+              type="button"
+              onClick={handleCopyInviteCode}
+              className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-sm font-bold text-slate-800 shadow-sm transition hover:border-rose-300 hover:bg-rose-50"
+            >
+              {inviteCode}
+              {copied ? (
+                <Check size={14} className="text-green-500" />
+              ) : (
+                <Copy size={14} className="text-slate-400" />
+              )}
+            </button>
+          </div>
+
+          <Link
+            href={`/trips/${id}`}
+            className={`flex w-full items-center justify-center gap-2 rounded-xl border-2 border-transparent bg-slate-900 py-3.5 font-bold text-white transition-all ${styles.button}`}
+          >
+             Vezi Detalii
+          <ArrowRight size={18} />
+        </Link>
+        </div>
+      </div>
+    </article>
+  );
+}
