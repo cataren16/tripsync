@@ -43,21 +43,28 @@ model User {
   receiptItemShares     ReceiptItemAssignment[]
   outgoingSettlements   Settlement[]            @relation("SettlementFromUser")
   incomingSettlements   Settlement[]            @relation("SettlementToUser")
+  createdTripPlaces      TripPlace[]      @relation("TripPlaceCreatedBy")
+  createdItineraries     TripItinerary[]  @relation("TripItineraryCreatedBy")
 }
 
 model Trip {
   id              String   @id @default(uuid())
   title           String
   destinationName String
+  destinationCountry    String?
   startDate       DateTime
   endDate         DateTime
   inviteCode      String   @unique
+  defaultCurrencyCode   String?
+  defaultCurrencySymbol String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
   members         TripMember[]
   receipts              Receipt[]
   settlements           Settlement[]
+  places                TripPlace[]
+  itineraries           TripItinerary[]
 }
 
 model TripMember {
@@ -85,6 +92,9 @@ model Receipt {
   merchantName     String?
   receiptDate      DateTime?
   totalAmount      Decimal     @db.Decimal(10, 2)
+  currencyRaw      String?
+  currencyCode     String?
+  currencySymbol   String?
   rawText          String?
   ocrStatus        OcrStatus   @default(PENDING)
   createdAt        DateTime    @default(now())
@@ -101,6 +111,7 @@ model Receipt {
   @@index([uploadedByUserId])
   @@index([paidByUserId])
   @@index([title])
+  @@index([currencyCode])
 }
 
 model ReceiptItem {
@@ -143,6 +154,8 @@ model Settlement {
   fromUserId       String
   toUserId         String
   amount           Decimal           @db.Decimal(10, 2)
+  currencyCode     String?
+  currencySymbol   String?
   status           SettlementStatus  @default(PENDING)
   confirmedAt      DateTime?
   createdAt        DateTime          @default(now())
@@ -158,4 +171,121 @@ model Settlement {
   @@index([fromUserId])
   @@index([toUserId])
   @@index([status])
+  @@index([currencyCode])
+}
+
+enum PlaceSourceProvider {
+  MAPBOX
+  GOOGLE
+  MANUAL
+}
+
+enum TripPlaceCategory {
+  ATTRACTION
+  RESTAURANT
+  CAFE
+  HOTEL
+  VIEWPOINT
+  MUSEUM
+  PARK
+  SHOP
+  OTHER
+}
+
+enum ItineraryPace {
+  RELAXED
+  BALANCED
+  INTENSIVE
+}
+
+enum ItineraryTransportMode {
+  WALKING
+  DRIVING
+  PUBLIC_TRANSPORT
+  MIXED
+}
+
+enum ItineraryStopType {
+  PLACE
+  MEAL
+  HOTEL
+  BREAK
+}
+
+model TripPlace {
+  id                   String              @id @default(uuid())
+  tripId               String
+  createdByUserId      String
+  name                 String
+  address              String?
+  latitude             Decimal             @db.Decimal(9, 6)
+  longitude            Decimal             @db.Decimal(9, 6)
+  externalPlaceId      String?
+  sourceProvider       PlaceSourceProvider @default(MANUAL)
+  category             TripPlaceCategory   @default(OTHER)
+  visitDurationMinutes Int                 @default(60)
+  priority             Int                 @default(3)
+  notes                String?
+  isPinned             Boolean             @default(false)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  trip                 Trip                @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  createdByUser        User                @relation("TripPlaceCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  itineraryStops       TripItineraryStop[]
+
+  @@index([tripId])
+  @@index([createdByUserId])
+  @@index([category])
+}
+
+model TripItinerary {
+  id               String                  @id @default(uuid())
+  tripId           String
+  createdByUserId  String
+  title            String
+  daysCount        Int
+  startTimeMinutes Int
+  endTimeMinutes   Int
+  transportMode    ItineraryTransportMode
+  pace             ItineraryPace
+  constraintsJson  Json?
+  isActive         Boolean                 @default(true)
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+
+  trip             Trip                    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  createdByUser    User                    @relation("TripItineraryCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  stops            TripItineraryStop[]
+
+  @@index([tripId])
+  @@index([createdByUserId])
+  @@index([isActive])
+}
+
+model TripItineraryStop {
+  id                        String            @id @default(uuid())
+  itineraryId               String
+  tripPlaceId               String?
+  dayNumber                 Int
+  stopOrder                 Int
+  type                      ItineraryStopType
+  title                     String
+  address                   String?
+  latitude                  Decimal?          @db.Decimal(9, 6)
+  longitude                 Decimal?          @db.Decimal(9, 6)
+  startMinute               Int
+  endMinute                 Int
+  travelMinutesFromPrevious Int?
+  notes                     String?
+  createdAt                 DateTime          @default(now())
+  updatedAt                 DateTime          @updatedAt
+
+  itinerary                 TripItinerary     @relation(fields: [itineraryId], references: [id], onDelete: Cascade)
+  tripPlace                 TripPlace?        @relation(fields: [tripPlaceId], references: [id], onDelete: SetNull)
+
+  @@index([itineraryId])
+  @@index([tripPlaceId])
+  @@index([dayNumber])
+  @@index([itineraryId, dayNumber, stopOrder])
 }

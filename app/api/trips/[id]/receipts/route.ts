@@ -23,6 +23,9 @@ type CreateReceiptBody = {
   totalAmount: number;
   paidByUserId: string;
   rawText?: string;
+  currencyRaw?: string;
+  currencyCode?: string;
+  currencySymbol?: string;
   items: ReceiptItemInput[];
 };
 
@@ -67,6 +70,22 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: "Forbidden" }, { status: 403 });
     }
 
+    const trip = await prisma.trip.findUnique({
+      where: { id: tripId },
+      select: {
+        id: true,
+        defaultCurrencyCode: true,
+        defaultCurrencySymbol: true,
+      },
+    });
+
+    if (!trip) {
+      return NextResponse.json(
+        { message: "Trip not found" },
+        { status: 404 }
+      );
+    }
+
     const body = (await req.json()) as CreateReceiptBody;
 
     const {
@@ -76,6 +95,9 @@ export async function POST(req: Request) {
       totalAmount,
       paidByUserId,
       rawText,
+      currencyRaw,
+      currencyCode,
+      currencySymbol,
       items,
     } = body;
 
@@ -85,6 +107,11 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
+
+    const finalCurrencyCode = currencyCode || trip.defaultCurrencyCode || null;
+    const finalCurrencySymbol =
+      currencySymbol || trip.defaultCurrencySymbol || null;
+    const finalCurrencyRaw = currencyRaw || null;
 
     const tripMembers = await prisma.tripMember.findMany({
       where: {
@@ -150,6 +177,9 @@ export async function POST(req: Request) {
         merchantName: merchantName || null,
         receiptDate: receiptDate ? new Date(receiptDate) : null,
         totalAmount,
+        currencyRaw: finalCurrencyRaw,
+        currencyCode: finalCurrencyCode,
+        currencySymbol: finalCurrencySymbol,
         rawText: rawText || null,
         ocrStatus: "CORRECTED",
       },
@@ -199,6 +229,8 @@ export async function POST(req: Request) {
           fromUserId: debtorUserId,
           toUserId: paidByUserId,
           amount,
+          currencyCode: finalCurrencyCode,
+          currencySymbol: finalCurrencySymbol,
           status: "PENDING",
         },
       });

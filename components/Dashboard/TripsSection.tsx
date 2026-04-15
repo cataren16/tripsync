@@ -5,6 +5,7 @@ export type DashboardTrip = {
   id: string;
   title: string;
   destinationName: string;
+  destinationCountry?: string | null;
   startDate: string;
   endDate: string;
   inviteCode: string;
@@ -57,6 +58,7 @@ export default function TripsSection({ trips }: TripsSectionProps) {
             key={trip.id}
             title={trip.title}
             destinationName={trip.destinationName}
+            destinationCountry={trip.destinationCountry}
             startDate={trip.startDate}
             endDate={trip.endDate}
             inviteCode={trip.inviteCode}

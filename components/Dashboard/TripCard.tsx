@@ -10,6 +10,7 @@ type TripCardProps = {
   id: string;
   title: string;
   destinationName: string;
+  destinationCountry?: string | null;
   startDate: string;
   endDate: string;
   inviteCode: string;
@@ -22,6 +23,7 @@ export default function TripCard({
   id,
   title,
   destinationName,
+  destinationCountry,
   startDate,
   endDate,
   inviteCode,
@@ -32,6 +34,10 @@ export default function TripCard({
   const [copied, setCopied] = useState(false);
 
   const isAdmin = role === "ADMIN";
+
+  const destinationLabel = destinationCountry
+  ? `${destinationName}, ${destinationCountry}`
+  : destinationName;
 
   const cardStyles = {
     rose: {
@@ -106,7 +112,7 @@ export default function TripCard({
 
         <div className="mb-5 flex items-center text-sm font-medium text-slate-500">
           <MapPin size={16} className={`mr-2 ${styles.icon}`} />
-          <span>{destinationName}</span>
+          <span>{destinationLabel}</span>
         </div>
 
         <div className="mb-5 rounded-2xl border border-white/80 bg-white/70 p-4">

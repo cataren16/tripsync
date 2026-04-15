@@ -2,7 +2,14 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { X, MapPinned, CalendarDays, Luggage } from "lucide-react";
+import {
+  X,
+  MapPinned,
+  CalendarDays,
+  Luggage,
+  Coins,
+  Globe,
+} from "lucide-react";
 
 type CreateTripModalProps = {
   open: boolean;
@@ -15,10 +22,20 @@ export default function CreateTripModal({
 }: CreateTripModalProps) {
   const router = useRouter();
 
+  const currencyOptions = [
+    { code: "RON", symbol: "lei", label: "RON" },
+    { code: "EUR", symbol: "€", label: "EUR" },
+    { code: "USD", symbol: "$", label: "USD" },
+    { code: "GBP", symbol: "£", label: "GBP" },
+    { code: "CHF", symbol: "CHF", label: "CHF" },
+  ];
+
   const [title, setTitle] = useState("");
   const [destinationName, setDestinationName] = useState("");
+  const [destinationCountry, setDestinationCountry] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+  const [defaultCurrencyCode, setDefaultCurrencyCode] = useState("RON");
 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -31,7 +48,14 @@ export default function CreateTripModal({
     e.preventDefault();
     setError("");
 
-    if (!title || !destinationName || !startDate || !endDate) {
+    if (
+      !title ||
+      !destinationName ||
+      !destinationCountry ||
+      !startDate ||
+      !endDate ||
+      !defaultCurrencyCode
+    ) {
       setError("Te rog completează toate câmpurile.");
       return;
     }
@@ -44,6 +68,10 @@ export default function CreateTripModal({
     setLoading(true);
 
     try {
+      const selectedCurrency = currencyOptions.find(
+        (currency) => currency.code === defaultCurrencyCode
+      );
+
       const response = await fetch("/api/trips", {
         method: "POST",
         headers: {
@@ -52,23 +80,28 @@ export default function CreateTripModal({
         body: JSON.stringify({
           title,
           destinationName,
+          destinationCountry,
           startDate,
           endDate,
+          defaultCurrencyCode,
+          defaultCurrencySymbol: selectedCurrency?.symbol || "",
         }),
       });
 
       const data = await response.json();
 
       if (!response.ok) {
-        setError(data.error || "Nu s-a putut crea trip-ul.");
+        setError(data.error || data.message || "Nu s-a putut crea trip-ul.");
         setLoading(false);
         return;
       }
 
       setTitle("");
       setDestinationName("");
+      setDestinationCountry("");
       setStartDate("");
       setEndDate("");
+      setDefaultCurrencyCode("RON");
       onClose();
       router.refresh();
     } catch {
@@ -118,19 +151,37 @@ export default function CreateTripModal({
             </div>
           </div>
 
-          <div>
-            <label className="mb-2 block text-sm font-semibold text-slate-700">
-              Destinație
-            </label>
-            <div className="flex items-center gap-3 rounded-2xl border border-white/70 bg-white/70 px-4 py-3 shadow-sm">
-              <MapPinned size={18} className="text-orange-400" />
-              <input
-                type="text"
-                placeholder="Ex: Barcelona, Spania"
-                value={destinationName}
-                onChange={(e) => setDestinationName(e.target.value)}
-                className="w-full bg-transparent text-slate-800 outline-none placeholder:text-slate-400"
-              />
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div>
+              <label className="mb-2 block text-sm font-semibold text-slate-700">
+                Oraș / destinație
+              </label>
+              <div className="flex items-center gap-3 rounded-2xl border border-white/70 bg-white/70 px-4 py-3 shadow-sm">
+                <MapPinned size={18} className="text-orange-400" />
+                <input
+                  type="text"
+                  placeholder="Ex: Barcelona"
+                  value={destinationName}
+                  onChange={(e) => setDestinationName(e.target.value)}
+                  className="w-full bg-transparent text-slate-800 outline-none placeholder:text-slate-400"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-semibold text-slate-700">
+                Țara
+              </label>
+              <div className="flex items-center gap-3 rounded-2xl border border-white/70 bg-white/70 px-4 py-3 shadow-sm">
+                <Globe size={18} className="text-sky-500" />
+                <input
+                  type="text"
+                  placeholder="Ex: Spania"
+                  value={destinationCountry}
+                  onChange={(e) => setDestinationCountry(e.target.value)}
+                  className="w-full bg-transparent text-slate-800 outline-none placeholder:text-slate-400"
+                />
+              </div>
             </div>
           </div>
 
@@ -163,6 +214,26 @@ export default function CreateTripModal({
                   className="w-full bg-transparent text-slate-800 outline-none"
                 />
               </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-2 block text-sm font-semibold text-slate-700">
+              Moneda implicită a trip-ului
+            </label>
+            <div className="flex items-center gap-3 rounded-2xl border border-white/70 bg-white/70 px-4 py-3 shadow-sm">
+              <Coins size={18} className="text-amber-500" />
+              <select
+                value={defaultCurrencyCode}
+                onChange={(e) => setDefaultCurrencyCode(e.target.value)}
+                className="w-full bg-transparent text-slate-800 outline-none"
+              >
+                {currencyOptions.map((currency) => (
+                  <option key={currency.code} value={currency.code}>
+                    {currency.label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

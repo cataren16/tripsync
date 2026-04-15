@@ -21,10 +21,21 @@ export async function POST(req: Request) {
 
     const title = body.title;
     const destinationName = body.destinationName;
+    const destinationCountry = body.destinationCountry;
     const startDate = body.startDate;
     const endDate = body.endDate;
+    const defaultCurrencyCode = body.defaultCurrencyCode;
+    const defaultCurrencySymbol = body.defaultCurrencySymbol;
 
-    if (!title || !destinationName || !startDate || !endDate) {
+    if (
+      !title ||
+      !destinationName ||
+      !destinationCountry ||
+      !startDate ||
+      !endDate ||
+      !defaultCurrencyCode ||
+      !defaultCurrencySymbol
+    ) {
       return NextResponse.json(
         { message: "All fields are required" },
         { status: 400 }
@@ -48,9 +59,12 @@ export async function POST(req: Request) {
       data: {
         title: title,
         destinationName: destinationName,
+        destinationCountry: destinationCountry,
         startDate: new Date(startDate),
         endDate: new Date(endDate),
         inviteCode: inviteCode,
+        defaultCurrencyCode: defaultCurrencyCode,
+        defaultCurrencySymbol: defaultCurrencySymbol,
         members: {
           create: {
             userId: user.userId,

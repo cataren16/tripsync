@@ -1,15 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import {
-  Clock,
-  CheckCircle,
-  AlertCircle,
-  Camera,
-  ChevronRight,
-} from "lucide-react";
+import { Camera, ChevronRight } from "lucide-react";
 import ScanReceiptModal from "@/components/TripDetails/ScanReceiptModal";
 import ReceiptReviewPanel from "@/components/TripDetails/ReceiptReviewPanel";
+import MoneyToReceiveCard from "@/components/TripDetails/MoneyToReceiveCard";
+import MoneyToPayCard from "@/components/TripDetails/MoneyToPayCard";
 
 type Member = {
   id: string;
@@ -23,6 +19,8 @@ type Settlement = {
   fromUserId: string;
   toUserId: string;
   amount: string;
+  currencyCode?: string | null;
+  currencySymbol?: string | null;
   status: "PENDING" | "COMPLETED";
   confirmedAt: string | null;
   fromUser: {
@@ -56,6 +54,11 @@ type ReceiptReviewData = {
   title: string;
   merchantName: string;
   totalAmount: number;
+  currencyRaw?: string;
+  currencyCode?: string;
+  currencySymbol?: string;
+  receiptDate?: string;
+  rawText?: string;
   items: ReceiptItem[];
 };
 
@@ -64,11 +67,9 @@ type SplitTheBillTabProps = {
   settlements: Settlement[];
   currentUserId: string;
   members: Member[];
+  defaultCurrencyCode?: string | null;
+  defaultCurrencySymbol?: string | null;
 };
-
-function getDisplayName(user: { name: string | null; email: string }) {
-  return user.name || user.email;
-}
 
 function buildEqualAssignments(memberIds: string[], lineTotal: number) {
   if (memberIds.length === 0) {
@@ -94,16 +95,24 @@ function buildEqualAssignments(memberIds: string[], lineTotal: number) {
   });
 }
 
+function calculateReceiptTotal(items: ReceiptItem[]) {
+  return Number(
+    items.reduce((sum, item) => sum + Number(item.lineTotal || 0), 0).toFixed(2)
+  );
+}
+
 export default function SplitTheBillTab({
   tripId,
   settlements,
   currentUserId,
   members,
+  defaultCurrencyCode,
+  defaultCurrencySymbol,
 }: SplitTheBillTabProps) {
   const [localSettlements, setLocalSettlements] = useState(settlements);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [openScanModal, setOpenScanModal] = useState(false);
-  const [isScanning, setIsScanning] = useState(false);
   const [isSubmittingReceipt, setIsSubmittingReceipt] = useState(false);
   const [receiptReview, setReceiptReview] = useState<ReceiptReviewData | null>(
     null
@@ -117,17 +126,25 @@ export default function SplitTheBillTab({
     return localSettlements.filter((item) => item.fromUserId === currentUserId);
   }, [localSettlements, currentUserId]);
 
-  const totalToReceive = useMemo(() => {
-    return moneyToReceive
-      .filter((item) => item.status === "PENDING")
-      .reduce((sum, item) => sum + Number(item.amount), 0);
-  }, [moneyToReceive]);
+  async function refreshSettlements() {
+    try {
+      const response = await fetch(`/api/trips/${tripId}/settlements`, {
+        method: "GET",
+        cache: "no-store",
+      });
 
-  const totalToPay = useMemo(() => {
-    return moneyToPay
-      .filter((item) => item.status === "PENDING")
-      .reduce((sum, item) => sum + Number(item.amount), 0);
-  }, [moneyToPay]);
+      const data = await response.json();
+
+      if (!response.ok) {
+        console.error(data.message || "Nu s-au putut reîncărca settlement-urile.");
+        return;
+      }
+
+      setLocalSettlements(data.settlements || []);
+    } catch (error) {
+      console.error("Refresh settlements error:", error);
+    }
+  }
 
   async function handleConfirmSettlement(settlementId: string) {
     try {
@@ -140,84 +157,62 @@ export default function SplitTheBillTab({
       const data = await response.json();
 
       if (!response.ok) {
-        alert(data.message || "Nu s-a putut confirma plata.");
-        setConfirmingId(null);
+        console.error(data.message || "Nu s-a putut confirma plata.");
         return;
       }
 
-      setLocalSettlements((prev) =>
-        prev.map((item) =>
-          item.id === settlementId
-            ? {
-                ...item,
-                status: "COMPLETED",
-                confirmedAt: data.settlement.confirmedAt,
-              }
-            : item
-        )
-      );
-    } catch {
-      alert("A apărut o eroare de rețea.");
+      await refreshSettlements();
+    } catch (error) {
+      console.error("Confirm settlement error:", error);
     } finally {
       setConfirmingId(null);
     }
   }
 
-  function handleSimulateScan() {
-    setIsScanning(true);
+  async function handleDeleteSettlement(settlementId: string) {
+    try {
+      setDeletingId(settlementId);
 
-    setTimeout(() => {
-      setIsScanning(false);
-      setOpenScanModal(false);
-
-      const firstMemberId = members[0]?.id || "";
-      const secondMemberId = members[1]?.id || "";
-      const thirdMemberId = members[2]?.id || "";
-
-      setReceiptReview({
-        title: "Cină Tapas Barcelona",
-        merchantName: "La Boqueria",
-        totalAmount: 85,
-        items: [
-          {
-            id: "1",
-            name: "Paella",
-            quantity: 1,
-            unitPrice: 45,
-            lineTotal: 45,
-            positionIndex: 0,
-            assignments: buildEqualAssignments(
-              [firstMemberId, secondMemberId].filter(Boolean),
-              45
-            ),
-          },
-          {
-            id: "2",
-            name: "Sangria x2",
-            quantity: 2,
-            unitPrice: 10,
-            lineTotal: 20,
-            positionIndex: 1,
-            assignments: buildEqualAssignments(
-              [firstMemberId, thirdMemberId].filter(Boolean),
-              20
-            ),
-          },
-          {
-            id: "3",
-            name: "Desert",
-            quantity: 1,
-            unitPrice: 20,
-            lineTotal: 20,
-            positionIndex: 2,
-            assignments: buildEqualAssignments(
-              [secondMemberId].filter(Boolean),
-              20
-            ),
-          },
-        ],
+      const response = await fetch(`/api/settlements/${settlementId}/delete`, {
+        method: "DELETE",
       });
-    }, 2000);
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        console.error(data.message || "Nu s-a putut șterge cererea.");
+        return;
+      }
+
+      await refreshSettlements();
+    } catch (error) {
+      console.error("Delete settlement error:", error);
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  function handleScanSuccess(scannedReceipt: ReceiptReviewData) {
+    const preAssignedItems = scannedReceipt.items.map((item) => ({
+      ...item,
+      assignments:
+        item.assignments && item.assignments.length > 0
+          ? item.assignments
+          : [
+              {
+                userId: currentUserId,
+                assignedAmount: item.lineTotal,
+              },
+            ],
+    }));
+
+    setReceiptReview({
+      ...scannedReceipt,
+      items: preAssignedItems,
+      totalAmount: calculateReceiptTotal(preAssignedItems),
+    });
+
+    setOpenScanModal(false);
   }
 
   function handleUpdateItemName(itemId: string, value: string) {
@@ -241,21 +236,42 @@ export default function SplitTheBillTab({
         return prev;
       }
 
+      const updatedItems = prev.items.map((item) => {
+        if (item.id !== itemId) {
+          return item;
+        }
+
+        const memberIds = item.assignments.map(
+          (assignment) => assignment.userId
+        );
+
+        return {
+          ...item,
+          lineTotal: value,
+          assignments: buildEqualAssignments(memberIds, value),
+        };
+      });
+
       return {
         ...prev,
-        items: prev.items.map((item) => {
-          if (item.id !== itemId) {
-            return item;
-          }
+        items: updatedItems,
+        totalAmount: calculateReceiptTotal(updatedItems),
+      };
+    });
+  }
 
-          const memberIds = item.assignments.map((assignment) => assignment.userId);
+  function handleDeleteItem(itemId: string) {
+    setReceiptReview((prev) => {
+      if (!prev) {
+        return prev;
+      }
 
-          return {
-            ...item,
-            lineTotal: value,
-            assignments: buildEqualAssignments(memberIds, value),
-          };
-        }),
+      const updatedItems = prev.items.filter((item) => item.id !== itemId);
+
+      return {
+        ...prev,
+        items: updatedItems,
+        totalAmount: calculateReceiptTotal(updatedItems),
       };
     });
   }
@@ -281,7 +297,10 @@ export default function SplitTheBillTab({
             ? item.assignments
                 .map((assignment) => assignment.userId)
                 .filter((id) => id !== memberId)
-            : [...item.assignments.map((assignment) => assignment.userId), memberId];
+            : [
+                ...item.assignments.map((assignment) => assignment.userId),
+                memberId,
+              ];
 
           if (updatedMemberIds.length === 0) {
             return item;
@@ -301,16 +320,33 @@ export default function SplitTheBillTab({
       return;
     }
 
+    if (!receiptReview.items.length) {
+      console.error("Bonul trebuie să conțină cel puțin un produs.");
+      return;
+    }
+
+    const hasItemsWithoutAssignments = receiptReview.items.some(
+      (item) => !item.assignments || item.assignments.length === 0
+    );
+
+    if (hasItemsWithoutAssignments) {
+      console.error("Fiecare produs trebuie asignat cel puțin unui membru.");
+      return;
+    }
+
     try {
       setIsSubmittingReceipt(true);
 
       const payload = {
         title: receiptReview.title,
         merchantName: receiptReview.merchantName,
-        receiptDate: new Date().toISOString(),
+        receiptDate: receiptReview.receiptDate || new Date().toISOString(),
         totalAmount: receiptReview.totalAmount,
         paidByUserId: currentUserId,
-        rawText: "SIMULATED OCR TEXT",
+        rawText: receiptReview.rawText || "",
+        currencyRaw: receiptReview.currencyRaw || "",
+        currencyCode: receiptReview.currencyCode || "",
+        currencySymbol: receiptReview.currencySymbol || "",
         items: receiptReview.items.map((item) => ({
           name: item.name,
           quantity: item.quantity,
@@ -332,14 +368,14 @@ export default function SplitTheBillTab({
       const data = await response.json();
 
       if (!response.ok) {
-        alert(data.message || "Nu s-a putut salva bonul.");
+        console.error(data.message || "Nu s-a putut salva bonul.");
         return;
       }
 
-      alert("Bonul a fost salvat cu succes.");
-      window.location.reload();
-    } catch {
-      alert("A apărut o eroare de rețea.");
+      await refreshSettlements();
+      setReceiptReview(null);
+    } catch (error) {
+      console.error("Submit receipt error:", error);
     } finally {
       setIsSubmittingReceipt(false);
     }
@@ -374,6 +410,7 @@ export default function SplitTheBillTab({
             onUpdateItemName={handleUpdateItemName}
             onUpdateItemLineTotal={handleUpdateItemLineTotal}
             onToggleAssignment={handleToggleAssignment}
+            onDeleteItem={handleDeleteItem}
           />
 
           {receiptReview && (
@@ -392,130 +429,28 @@ export default function SplitTheBillTab({
         </div>
 
         <div className="space-y-6">
-          <div className="overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-100 bg-emerald-50/50 p-6">
-              <h3 className="text-lg font-extrabold text-slate-900">
-                Bani de primit
-              </h3>
-              <span className="text-xl font-black text-emerald-600">
-                €{totalToReceive.toFixed(2)}
-              </span>
-            </div>
+          <MoneyToReceiveCard
+            items={moneyToReceive}
+            defaultCurrencyCode={defaultCurrencyCode}
+            defaultCurrencySymbol={defaultCurrencySymbol}
+            confirmingId={confirmingId}
+            deletingId={deletingId}
+            onConfirmSettlement={handleConfirmSettlement}
+            onDeleteSettlement={handleDeleteSettlement}
+          />
 
-            <div className="divide-y divide-slate-50">
-              {moneyToReceive.length === 0 ? (
-                <div className="p-6 text-center text-sm font-medium text-slate-400">
-                  Nu ai bani de primit în acest trip.
-                </div>
-              ) : (
-                moneyToReceive.map((item) => (
-                  <div key={item.id} className="p-5">
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <div className="font-bold text-slate-900">
-                          {getDisplayName(item.fromUser)}
-                        </div>
-                        <div className="text-sm text-slate-500">{item.title}</div>
-                      </div>
-
-                      <div className="text-right">
-                        <div className="font-bold text-slate-900">
-                          €{Number(item.amount).toFixed(2)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 flex items-center gap-2 text-xs font-bold">
-                      {item.status === "COMPLETED" ? (
-                        <span className="flex items-center gap-2 text-emerald-600">
-                          <CheckCircle className="h-4 w-4" />
-                          Confirmat
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-2 text-orange-600">
-                          <Clock className="h-4 w-4" />
-                          În așteptare
-                        </span>
-                      )}
-                    </div>
-
-                    {item.status === "PENDING" && (
-                      <button
-                        type="button"
-                        onClick={() => handleConfirmSettlement(item.id)}
-                        disabled={confirmingId === item.id}
-                        className="mt-4 w-full rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-70"
-                      >
-                        {confirmingId === item.id
-                          ? "Se confirmă..."
-                          : "Confirmă primirea"}
-                      </button>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          <div className="overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-100 bg-rose-50/50 p-6">
-              <h3 className="text-lg font-extrabold text-slate-900">
-                Bani de dat
-              </h3>
-              <span className="text-xl font-black text-rose-600">
-                €{totalToPay.toFixed(2)}
-              </span>
-            </div>
-
-            <div className="divide-y divide-slate-50">
-              {moneyToPay.length === 0 ? (
-                <div className="p-6 text-center text-sm font-medium text-slate-400">
-                  Nu ai datorii în acest trip.
-                </div>
-              ) : (
-                moneyToPay.map((item) => (
-                  <div key={item.id} className="p-5">
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <div className="font-bold text-slate-900">
-                          {getDisplayName(item.toUser)}
-                        </div>
-                        <div className="text-sm text-slate-500">{item.title}</div>
-                      </div>
-
-                      <div className="text-right">
-                        <div className="font-bold text-slate-900">
-                          €{Number(item.amount).toFixed(2)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 flex items-center gap-2 text-xs font-bold">
-                      {item.status === "COMPLETED" ? (
-                        <span className="flex items-center gap-2 text-emerald-600">
-                          <CheckCircle className="h-4 w-4" />
-                          Confirmat
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-2 text-rose-500">
-                          <AlertCircle className="h-4 w-4" />
-                          Neplătit / neconfirmat
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+          <MoneyToPayCard
+            items={moneyToPay}
+            defaultCurrencyCode={defaultCurrencyCode}
+            defaultCurrencySymbol={defaultCurrencySymbol}
+          />
         </div>
       </section>
 
       <ScanReceiptModal
         open={openScanModal}
-        isScanning={isScanning}
         onClose={() => setOpenScanModal(false)}
-        onSimulateScan={handleSimulateScan}
+        onScanSuccess={handleScanSuccess}
       />
     </>
   );

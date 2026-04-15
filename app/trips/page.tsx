@@ -99,6 +99,7 @@ async function getTrips(currentUserId: string): Promise<DashboardTrip[]> {
       id: trip.id,
       title: trip.title,
       destinationName: trip.destinationName,
+      destinationCountry: trip.destinationCountry,
       startDate: formatDate(trip.startDate),
       endDate: formatDate(trip.endDate),
       inviteCode: trip.inviteCode,

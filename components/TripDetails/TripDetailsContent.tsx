@@ -18,6 +18,8 @@ type Settlement = {
   fromUserId: string;
   toUserId: string;
   amount: string;
+  currencyCode?: string | null;
+  currencySymbol?: string | null;
   status: "PENDING" | "COMPLETED";
   confirmedAt: string | null;
   fromUser: {
@@ -36,9 +38,12 @@ type Trip = {
   id: string;
   title: string;
   destinationName: string;
+  destinationCountry?: string | null;
   startDate: string;
   endDate: string;
   inviteCode: string;
+  defaultCurrencyCode?: string | null;
+  defaultCurrencySymbol?: string | null;
 };
 
 type TripDetailsContentProps = {
@@ -64,13 +69,15 @@ export default function TripDetailsContent({
 
       {activeTab === "split" ? (
         <SplitTheBillTab
-        tripId={trip.id}
-        settlements={settlements}
-        currentUserId={currentUserId}
-        members={members}
+          tripId={trip.id}
+          settlements={settlements}
+          currentUserId={currentUserId}
+          members={members}
+          defaultCurrencyCode={trip.defaultCurrencyCode}
+          defaultCurrencySymbol={trip.defaultCurrencySymbol}
         />
       ) : (
-        <OptimizeTripTab />
+        <OptimizeTripTab tripId={trip.id} />
       )}
     </div>
   );
