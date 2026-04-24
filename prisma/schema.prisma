@@ -65,6 +65,7 @@ model Trip {
   settlements           Settlement[]
   places                TripPlace[]
   itineraries           TripItinerary[]
+  budgetPredictions     BudgetPrediction[]
 }
 
 model TripMember {
@@ -288,4 +289,28 @@ model TripItineraryStop {
   @@index([tripPlaceId])
   @@index([dayNumber])
   @@index([itineraryId, dayNumber, stopOrder])
+}
+
+model BudgetPrediction {
+  id                String   @id @default(cuid())
+  tripId             String
+  trip               Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  city               String
+  days               Int
+  mealsPerDay        Int
+  activitiesPerDay   Int
+  transportUsage     Int
+  extra              Int
+  budgetType         String
+
+  baseMealCost       Float
+  baseTransportCost  Float
+  baseActivityCost   Float
+  baseCoffeeCost     Float
+
+  predictedTotalCost Float
+
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 }

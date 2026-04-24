@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   GoogleMap,
   Marker,
@@ -29,34 +29,76 @@ const defaultCenter = {
   lng: 24.9668,
 };
 
-const markerIcons = [
-  "http://maps.google.com/mapfiles/ms/icons/red-dot.png",
-  "http://maps.google.com/mapfiles/ms/icons/blue-dot.png",
-  "http://maps.google.com/mapfiles/ms/icons/green-dot.png",
-  "http://maps.google.com/mapfiles/ms/icons/orange-dot.png",
-  "http://maps.google.com/mapfiles/ms/icons/purple-dot.png",
-  "http://maps.google.com/mapfiles/ms/icons/yellow-dot.png",
-];
-
-const routeColors = [
-  "#ef4444",
-  "#3b82f6",
-  "#22c55e",
-  "#f97316",
-  "#a855f7",
-  "#14b8a6",
-];
+const markerIconUrl = "http://maps.google.com/mapfiles/ms/icons/red-dot.png";
+const routeColor = "#f97316";
 
 type MapPoint = {
   lat: number;
   lng: number;
+  displayLat: number;
+  displayLng: number;
   stopId: string;
   stopOrder: number;
   title: string;
 };
 
-export default function ItineraryMapView({ day }: ItineraryMapViewProps) {
+function mapItineraryTransportModeToRouteMode(
+  mode: ItineraryMapViewProps["itineraryTransportMode"]
+): "WALK" | "DRIVE" {
+  switch (mode) {
+    case "DRIVING":
+      return "DRIVE";
+    case "WALKING":
+    case "PUBLIC_TRANSPORT":
+    case "MIXED":
+    default:
+      return "WALK";
+  }
+}
+
+function buildDisplayStops(day: DayItineraryUI | null): MapPoint[] {
+  if (!day) {
+    return [];
+  }
+
+  const coordinateUsage = new Map<string, number>();
+
+  return day.stops
+    .filter(
+      (stop) =>
+        typeof stop.latitude === "number" &&
+        typeof stop.longitude === "number"
+    )
+    .map((stop) => {
+      const lat = stop.latitude as number;
+      const lng = stop.longitude as number;
+      const key = `${lat.toFixed(6)}_${lng.toFixed(6)}`;
+
+      const usageCount = coordinateUsage.get(key) || 0;
+      coordinateUsage.set(key, usageCount + 1);
+
+      const offsetStep = 0.00018;
+      const displayLat = lat + usageCount * offsetStep;
+      const displayLng = lng + usageCount * offsetStep;
+
+      return {
+        lat,
+        lng,
+        displayLat,
+        displayLng,
+        stopId: stop.id,
+        stopOrder: stop.stopOrder,
+        title: stop.title,
+      };
+    });
+}
+
+export default function ItineraryMapView({
+  day,
+  itineraryTransportMode,
+}: ItineraryMapViewProps) {
   const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
+  const mapRef = useRef<google.maps.Map | null>(null);
 
   const { isLoaded, loadError } = useJsApiLoader({
     id: "google-map-script",
@@ -65,28 +107,9 @@ export default function ItineraryMapView({ day }: ItineraryMapViewProps) {
   });
 
   const [routePath, setRoutePath] = useState<google.maps.LatLngLiteral[]>([]);
+  const [isRouteLoading, setIsRouteLoading] = useState(false);
 
-  const validStops = useMemo(() => {
-    if (!day) {
-      return [];
-    }
-
-    return day.stops
-      .filter(
-        (stop) =>
-          typeof stop.latitude === "number" &&
-          typeof stop.longitude === "number"
-      )
-      .map(
-        (stop): MapPoint => ({
-          lat: stop.latitude as number,
-          lng: stop.longitude as number,
-          stopId: stop.id,
-          stopOrder: stop.stopOrder,
-          title: stop.title,
-        })
-      );
-  }, [day]);
+  const validStops = useMemo(() => buildDisplayStops(day), [day]);
 
   const center = useMemo(() => {
     if (validStops.length === 0) {
@@ -94,30 +117,38 @@ export default function ItineraryMapView({ day }: ItineraryMapViewProps) {
     }
 
     return {
-      lat: validStops[0].lat,
-      lng: validStops[0].lng,
+      lat: validStops[0].displayLat,
+      lng: validStops[0].displayLng,
     };
   }, [validStops]);
 
-  const markerIcon = useMemo(() => {
-    if (!day) {
-      return undefined;
-    }
-
-    return {
-      url: markerIcons[(day.dayNumber - 1) % markerIcons.length],
-    };
-  }, [day]);
-
-  const routeColor = useMemo(() => {
-    if (!day) {
-      return "#ef4444";
-    }
-
-    return routeColors[(day.dayNumber - 1) % routeColors.length];
-  }, [day]);
+  useEffect(() => {
+    setRoutePath([]);
+  }, [day?.dayNumber]);
 
   useEffect(() => {
+    if (!isLoaded || !window.google?.maps || !mapRef.current) {
+      return;
+    }
+
+    if (validStops.length === 0) {
+      mapRef.current.setCenter(defaultCenter);
+      mapRef.current.setZoom(6);
+      return;
+    }
+
+    const bounds = new google.maps.LatLngBounds();
+
+    validStops.forEach((stop) => {
+      bounds.extend({ lat: stop.displayLat, lng: stop.displayLng });
+    });
+
+    mapRef.current.fitBounds(bounds, 60);
+  }, [isLoaded, validStops, day?.dayNumber]);
+
+  useEffect(() => {
+    let isCancelled = false;
+
     async function buildRoute() {
       if (!isLoaded || !day || validStops.length < 2 || !window.google?.maps) {
         setRoutePath([]);
@@ -125,6 +156,9 @@ export default function ItineraryMapView({ day }: ItineraryMapViewProps) {
       }
 
       try {
+        setIsRouteLoading(true);
+        setRoutePath([]);
+
         const response = await fetch("/api/routes/compute", {
           method: "POST",
           headers: {
@@ -135,11 +169,17 @@ export default function ItineraryMapView({ day }: ItineraryMapViewProps) {
               lat: stop.lat,
               lng: stop.lng,
             })),
-            travelMode: "WALK",
+            travelMode: mapItineraryTransportModeToRouteMode(
+              itineraryTransportMode
+            ),
           }),
         });
 
         const data = await response.json();
+
+        if (isCancelled) {
+          return;
+        }
 
         if (!response.ok || !data.route?.encodedPolyline) {
           console.log("Route API frontend error:", data);
@@ -158,13 +198,23 @@ export default function ItineraryMapView({ day }: ItineraryMapViewProps) {
 
         setRoutePath(normalizedPath);
       } catch (error) {
-        console.log("Compute route fetch error:", error);
-        setRoutePath([]);
+        if (!isCancelled) {
+          console.log("Compute route fetch error:", error);
+          setRoutePath([]);
+        }
+      } finally {
+        if (!isCancelled) {
+          setIsRouteLoading(false);
+        }
       }
     }
 
     buildRoute();
-  }, [isLoaded, day, validStops]);
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [isLoaded, day, validStops, itineraryTransportMode]);
 
   if (!apiKey) {
     return (
@@ -199,43 +249,61 @@ export default function ItineraryMapView({ day }: ItineraryMapViewProps) {
   }
 
   return (
-    <GoogleMap
-      mapContainerStyle={containerStyle}
-      center={center}
-      zoom={13}
-      options={{
-        fullscreenControl: false,
-        streetViewControl: false,
-        mapTypeControl: false,
-      }}
-    >
-      {routePath.length > 0 ? (
-        <Polyline
-          path={routePath}
-          options={{
-            strokeColor: routeColor,
-            strokeOpacity: 0.85,
-            strokeWeight: 5,
-          }}
-        />
-      ) : null}
+    <div className="relative">
+      <GoogleMap
+        key={day.dayNumber}
+        mapContainerStyle={containerStyle}
+        center={center}
+        zoom={13}
+        onLoad={(map) => {
+          mapRef.current = map;
+        }}
+        onUnmount={() => {
+          mapRef.current = null;
+        }}
+        options={{
+          fullscreenControl: false,
+          streetViewControl: false,
+          mapTypeControl: false,
+        }}
+      >
+        {routePath.length > 0 ? (
+          <Polyline
+            path={routePath}
+            options={{
+              strokeColor: routeColor,
+              strokeOpacity: 0.9,
+              strokeWeight: 5,
+            }}
+          />
+        ) : null}
 
-      {validStops.map((stop) => (
-        <Marker
-          key={stop.stopId}
-          position={{
-            lat: stop.lat,
-            lng: stop.lng,
-          }}
-          label={{
-            text: String(stop.stopOrder),
-            color: "#ffffff",
-            fontWeight: "700",
-          }}
-          title={stop.title}
-          icon={markerIcon}
-        />
-      ))}
-    </GoogleMap>
+        {validStops.map((stop) => (
+          <Marker
+            key={`${day.dayNumber}-${stop.stopId}`}
+            position={{
+              lat: stop.displayLat,
+              lng: stop.displayLng,
+            }}
+            label={{
+              text: String(stop.stopOrder),
+              color: "#ffffff",
+              fontWeight: "700",
+            }}
+            title={stop.title}
+            icon={{
+              url: markerIconUrl,
+            }}
+            zIndex={1000 - stop.stopOrder}
+          />
+        ))}
+      </GoogleMap>
+
+      {isRouteLoading ? (
+        <div className="pointer-events-none absolute left-4 top-4 rounded-full bg-white/95 px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-sm">
+          Se calculează traseul...
+        </div>
+      ) : null}
+    </div>
   );
 }

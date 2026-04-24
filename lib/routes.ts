@@ -19,10 +19,35 @@ type OptimizeDayStopsResult = {
   orderedPoints: RouteOptimizationPoint[];
 };
 
+type SegmentDurationPoint = {
+  latitude: number;
+  longitude: number;
+};
+
 function mapTravelModeForRoutesApi(
   travelMode: "WALKING" | "DRIVING"
 ): "WALK" | "DRIVE" {
   return travelMode === "DRIVING" ? "DRIVE" : "WALK";
+}
+
+function parseGoogleDurationToMinutes(duration?: string | null) {
+  if (!duration) {
+    return null;
+  }
+
+  const normalized = duration.trim();
+
+  if (!normalized.endsWith("s")) {
+    return null;
+  }
+
+  const numericSeconds = Number(normalized.slice(0, -1));
+
+  if (Number.isNaN(numericSeconds)) {
+    return null;
+  }
+
+  return Math.max(1, Math.round(numericSeconds / 60));
 }
 
 export async function optimizeDayStops({
@@ -101,8 +126,6 @@ export async function optimizeDayStops({
         })),
         travelMode: mapTravelModeForRoutesApi(travelMode),
         optimizeWaypointOrder: true,
-        polylineQuality: "HIGH_QUALITY",
-        polylineEncoding: "ENCODED_POLYLINE",
         computeAlternativeRoutes: false,
         languageCode: "ro",
         units: "METRIC",
@@ -117,18 +140,36 @@ export async function optimizeDayStops({
     throw new Error(data?.error?.message || "Routes optimization failed");
   }
 
-  const optimizedIndexes: number[] =
-    data.routes?.[0]?.optimizedIntermediateWaypointIndex || [];
+  const optimizedIndexesRaw = data.routes?.[0]?.optimizedIntermediateWaypointIndex;
 
-  if (optimizedIndexes.length === 0) {
+  if (!Array.isArray(optimizedIndexesRaw) || optimizedIndexesRaw.length === 0) {
     return {
       orderedPoints: points,
     };
   }
 
-  const reorderedIntermediatePoints = optimizedIndexes.map(
-    (index) => intermediatePoints[index]
-  );
+  const optimizedIndexes = optimizedIndexesRaw
+    .map((value: unknown) => Number(value))
+    .filter((value: number) => !Number.isNaN(value));
+
+  const reorderedIntermediatePoints = optimizedIndexes
+    .map((index: number) => intermediatePoints[index])
+    .filter(
+      (point: RouteOptimizationPoint | undefined): point is RouteOptimizationPoint =>
+        Boolean(point)
+    );
+
+  if (reorderedIntermediatePoints.length !== intermediatePoints.length) {
+    console.log("Optimize day stops fallback: invalid optimized indexes", {
+      optimizedIndexes,
+      intermediatePointsLength: intermediatePoints.length,
+      reorderedIntermediatePointsLength: reorderedIntermediatePoints.length,
+    });
+
+    return {
+      orderedPoints: points,
+    };
+  }
 
   if (rebuildMode === "WITH_FIXED_ORIGIN_DESTINATION") {
     return {
@@ -143,4 +184,85 @@ export async function optimizeDayStops({
       requestDestination,
     ],
   };
+}
+
+export async function getRealSegmentTravelMinutes(params: {
+  orderedPoints: SegmentDurationPoint[];
+  travelMode: "WALKING" | "DRIVING";
+}): Promise<number[]> {
+  const { orderedPoints, travelMode } = params;
+
+  if (!process.env.GOOGLE_PLACES_API_KEY) {
+    throw new Error("Missing GOOGLE_PLACES_API_KEY");
+  }
+
+  if (orderedPoints.length < 2) {
+    return [];
+  }
+
+  const mode = mapTravelModeForRoutesApi(travelMode);
+  const segmentDurations: number[] = [];
+
+  for (let index = 0; index < orderedPoints.length - 1; index++) {
+    const origin = orderedPoints[index];
+    const destination = orderedPoints[index + 1];
+
+    const response = await fetch(
+      "https://routes.googleapis.com/directions/v2:computeRoutes",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": process.env.GOOGLE_PLACES_API_KEY,
+          "X-Goog-FieldMask": "routes.duration",
+        },
+        body: JSON.stringify({
+          origin: {
+            location: {
+              latLng: {
+                latitude: origin.latitude,
+                longitude: origin.longitude,
+              },
+            },
+          },
+          destination: {
+            location: {
+              latLng: {
+                latitude: destination.latitude,
+                longitude: destination.longitude,
+              },
+            },
+          },
+          travelMode: mode,
+          computeAlternativeRoutes: false,
+          languageCode: "ro",
+          units: "METRIC",
+          ...(mode === "DRIVE"
+            ? {
+                routingPreference: "TRAFFIC_UNAWARE",
+              }
+            : {}),
+        }),
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      console.log("Segment duration error:", data);
+      throw new Error(data?.error?.message || "Routes segment request failed");
+    }
+
+    const parsedMinutes = parseGoogleDurationToMinutes(
+      data.routes?.[0]?.duration
+    );
+
+    if (parsedMinutes === null) {
+      throw new Error("Missing segment duration from Routes API");
+    }
+
+    segmentDurations.push(parsedMinutes);
+  }
+
+  return segmentDurations;
 }

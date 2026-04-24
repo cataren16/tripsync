@@ -7,12 +7,18 @@ import {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getUserFromToken } from "@/lib/auth";
-import { optimizeDayStops } from "@/lib/routes";
+import { getRealSegmentTravelMinutes, optimizeDayStops } from "@/lib/routes";
 
 type AccommodationPlanDayInput = {
   dayNumber: number;
   startAccommodationPlaceId?: string | null;
   endAccommodationPlaceId?: string | null;
+};
+
+type MealPlanDayInput = {
+  dayNumber: number;
+  lunchPlaceId?: string | null;
+  dinnerPlaceId?: string | null;
 };
 
 type GenerateItineraryBody = {
@@ -22,10 +28,9 @@ type GenerateItineraryBody = {
   endTimeMinutes?: number;
   pace?: "RELAXED" | "BALANCED" | "INTENSIVE";
   transportMode?: "WALKING" | "DRIVING" | "PUBLIC_TRANSPORT" | "MIXED";
-  includeLunchBreak?: boolean;
-  includeDinnerBreak?: boolean;
   maxPlacesPerDay?: number;
   accommodationPlan?: AccommodationPlanDayInput[];
+  mealPlan?: MealPlanDayInput[];
 };
 
 type DaySelectionPlace = {
@@ -45,6 +50,33 @@ type NormalizedAccommodationPlanDay = {
   dayNumber: number;
   startAccommodationPlaceId: string | null;
   endAccommodationPlaceId: string | null;
+};
+
+type NormalizedMealPlanDay = {
+  dayNumber: number;
+  lunchPlaceId: string | null;
+  dinnerPlaceId: string | null;
+};
+
+type RouteLikePoint = {
+  latitude: number;
+  longitude: number;
+};
+
+type StopCreateInput = {
+  itineraryId: string;
+  tripPlaceId?: string;
+  dayNumber: number;
+  stopOrder: number;
+  type: ItineraryStopType;
+  title: string;
+  address?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  startMinute: number;
+  endMinute: number;
+  travelMinutesFromPrevious?: number | null;
+  notes?: string | null;
 };
 
 function normalizeDaysCount(value: unknown) {
@@ -125,7 +157,7 @@ function normalizeTransportMode(value?: string): ItineraryTransportMode {
   }
 }
 
-function getTravelMinutesByTransport(mode: ItineraryTransportMode) {
+function getFallbackTravelMinutesByTransport(mode: ItineraryTransportMode) {
   switch (mode) {
     case ItineraryTransportMode.WALKING:
       return {
@@ -195,18 +227,21 @@ function getLunchWindowByPace(pace: ItineraryPace) {
   switch (pace) {
     case ItineraryPace.RELAXED:
       return {
-        startMinute: 12 * 60 + 30,
+        earliestStartMinute: 12 * 60,
+        latestStartMinute: 15 * 60,
         durationMinutes: 75,
       };
     case ItineraryPace.INTENSIVE:
       return {
-        startMinute: 13 * 60,
+        earliestStartMinute: 12 * 60,
+        latestStartMinute: 15 * 60,
         durationMinutes: 45,
       };
     case ItineraryPace.BALANCED:
     default:
       return {
-        startMinute: 13 * 60,
+        earliestStartMinute: 12 * 60,
+        latestStartMinute: 15 * 60,
         durationMinutes: 60,
       };
   }
@@ -216,18 +251,18 @@ function getDinnerWindowByPace(pace: ItineraryPace) {
   switch (pace) {
     case ItineraryPace.RELAXED:
       return {
-        startMinute: 19 * 60,
+        earliestStartMinute: 17 * 60,
         durationMinutes: 90,
       };
     case ItineraryPace.INTENSIVE:
       return {
-        startMinute: 19 * 60 + 30,
+        earliestStartMinute: 17 * 60,
         durationMinutes: 60,
       };
     case ItineraryPace.BALANCED:
     default:
       return {
-        startMinute: 19 * 60,
+        earliestStartMinute: 17 * 60,
         durationMinutes: 75,
       };
   }
@@ -245,31 +280,6 @@ function sortPlacesForSelection(places: DaySelectionPlace[]) {
 
     return a.createdAt.getTime() - b.createdAt.getTime();
   });
-}
-
-function estimatePlaceConsumptionMinutes(params: {
-  place: DaySelectionPlace;
-  isFirstPlaceOfDay: boolean;
-  transportMode: ItineraryTransportMode;
-  pace: ItineraryPace;
-  hasStartAccommodation: boolean;
-}) {
-  const { place, isFirstPlaceOfDay, transportMode, pace, hasStartAccommodation } =
-    params;
-  const travelTimes = getTravelMinutesByTransport(transportMode);
-  const paceBufferMinutes = getPaceBufferMinutes(pace);
-
-  const inboundTravelMinutes =
-    isFirstPlaceOfDay && hasStartAccommodation
-      ? travelTimes.fromAccommodation
-      : travelTimes.betweenPlaces;
-
-  return (
-    inboundTravelMinutes +
-    place.visitDurationMinutes +
-    travelTimes.betweenPlaces +
-    paceBufferMinutes
-  );
 }
 
 function normalizeAccommodationPlan(
@@ -292,7 +302,162 @@ function normalizeAccommodationPlan(
   });
 }
 
-function buildDayPlaceBuckets(params: {
+function normalizeMealPlan(
+  rawPlan: MealPlanDayInput[] | undefined,
+  daysCount: number
+): NormalizedMealPlanDay[] {
+  const safePlan = Array.isArray(rawPlan) ? rawPlan : [];
+
+  return Array.from({ length: daysCount }, (_, index) => {
+    const dayNumber = index + 1;
+    const existingDay = safePlan.find((day) => Number(day.dayNumber) === dayNumber);
+
+    return {
+      dayNumber,
+      lunchPlaceId: existingDay?.lunchPlaceId?.trim() || null,
+      dinnerPlaceId: existingDay?.dinnerPlaceId?.trim() || null,
+    };
+  });
+}
+
+function toRouteLikePoint(place: {
+  latitude: unknown;
+  longitude: unknown;
+}): RouteLikePoint {
+  return {
+    latitude: Number(place.latitude),
+    longitude: Number(place.longitude),
+  };
+}
+
+async function getTravelMinutesForOrderedPoints(params: {
+  orderedPoints: RouteLikePoint[];
+  transportMode: ItineraryTransportMode;
+}) {
+  const { orderedPoints, transportMode } = params;
+
+  if (orderedPoints.length < 2) {
+    return [];
+  }
+
+  if (
+    transportMode === ItineraryTransportMode.WALKING ||
+    transportMode === ItineraryTransportMode.DRIVING
+  ) {
+    try {
+      return await getRealSegmentTravelMinutes({
+        orderedPoints,
+        travelMode:
+          transportMode === ItineraryTransportMode.DRIVING
+            ? "DRIVING"
+            : "WALKING",
+      });
+    } catch (error) {
+      console.log("Real travel minutes fallback:", error);
+    }
+  }
+
+  const fallback = getFallbackTravelMinutesByTransport(transportMode);
+  return Array.from({ length: orderedPoints.length - 1 }, () => {
+    return fallback.betweenPlaces;
+  });
+}
+
+async function getTravelMinutesBetweenPoints(params: {
+  fromPoint: RouteLikePoint | null;
+  toPoint: RouteLikePoint | null;
+  transportMode: ItineraryTransportMode;
+  fallbackMinutes: number;
+}) {
+  const { fromPoint, toPoint, transportMode, fallbackMinutes } = params;
+
+  if (!fromPoint || !toPoint) {
+    return 0;
+  }
+
+  const minutes = await getTravelMinutesForOrderedPoints({
+    orderedPoints: [fromPoint, toPoint],
+    transportMode,
+  });
+
+  return minutes[0] ?? fallbackMinutes;
+}
+
+async function canPlaceFitInDay(params: {
+  currentDayPlaces: DaySelectionPlace[];
+  candidatePlace: DaySelectionPlace;
+  dayConfig: NormalizedAccommodationPlanDay;
+  dayMealConfig: NormalizedMealPlanDay;
+  startAccommodation?: RouteLikePoint | null;
+  endAccommodation?: RouteLikePoint | null;
+  startTimeMinutes: number;
+  endTimeMinutes: number;
+  pace: ItineraryPace;
+  transportMode: ItineraryTransportMode;
+}) {
+  const {
+    currentDayPlaces,
+    candidatePlace,
+    dayConfig,
+    dayMealConfig,
+    startAccommodation,
+    endAccommodation,
+    startTimeMinutes,
+    endTimeMinutes,
+    pace,
+    transportMode,
+  } = params;
+
+  const points: RouteLikePoint[] = [];
+
+  if (dayConfig.startAccommodationPlaceId && startAccommodation) {
+    points.push(startAccommodation);
+  }
+
+  for (const place of currentDayPlaces) {
+    points.push({
+      latitude: place.latitude,
+      longitude: place.longitude,
+    });
+  }
+
+  points.push({
+    latitude: candidatePlace.latitude,
+    longitude: candidatePlace.longitude,
+  });
+
+  if (dayConfig.endAccommodationPlaceId && endAccommodation) {
+    points.push(endAccommodation);
+  }
+
+  const travelMinutes = await getTravelMinutesForOrderedPoints({
+    orderedPoints: points,
+    transportMode,
+  });
+
+  const totalTravelMinutes = travelMinutes.reduce((sum, value) => sum + value, 0);
+
+  const totalVisitMinutes =
+    currentDayPlaces.reduce((sum, place) => sum + place.visitDurationMinutes, 0) +
+    candidatePlace.visitDurationMinutes;
+
+  const reservedMealMinutes =
+    (dayMealConfig.lunchPlaceId ? getLunchDurationByPace(pace) : 0) +
+    (dayMealConfig.dinnerPlaceId ? getDinnerDurationByPace(pace) : 0);
+
+  const paceBufferMinutes =
+    (currentDayPlaces.length + 1) * getPaceBufferMinutes(pace);
+
+  const totalRequiredMinutes =
+    totalTravelMinutes +
+    totalVisitMinutes +
+    reservedMealMinutes +
+    paceBufferMinutes;
+
+  return totalRequiredMinutes <= endTimeMinutes - startTimeMinutes;
+}
+
+async function buildDayPlaceBuckets(params: {
   sortedPlaces: DaySelectionPlace[];
   daysCount: number;
   maxPlacesPerDay: number;
@@ -300,9 +465,9 @@ function buildDayPlaceBuckets(params: {
   endTimeMinutes: number;
   pace: ItineraryPace;
   transportMode: ItineraryTransportMode;
-  includeLunchBreak: boolean;
-  includeDinnerBreak: boolean;
   accommodationPlan: NormalizedAccommodationPlanDay[];
+  mealPlan: NormalizedMealPlanDay[];
+  hotelMap: Map<string, any>;
 }) {
   const {
     sortedPlaces,
@@ -312,19 +477,13 @@ function buildDayPlaceBuckets(params: {
     endTimeMinutes,
     pace,
     transportMode,
-    includeLunchBreak,
-    includeDinnerBreak,
     accommodationPlan,
+    mealPlan,
+    hotelMap,
   } = params;
 
-  const availableMinutesBase = endTimeMinutes - startTimeMinutes;
-  const lunchMinutes = includeLunchBreak ? getLunchDurationByPace(pace) : 0;
-  const dinnerMinutes = includeDinnerBreak ? getDinnerDurationByPace(pace) : 0;
-  const travelTimes = getTravelMinutesByTransport(transportMode);
-
   const days: DaySelectionPlace[][] = Array.from({ length: daysCount }, () => []);
-  const usedMinutesPerDay = Array.from({ length: daysCount }, () => 0);
-
+  const excludedPlaces: DaySelectionPlace[] = [];
   const remainingPlaces = [...sortedPlaces];
 
   while (remainingPlaces.length > 0) {
@@ -334,46 +493,66 @@ function buildDayPlaceBuckets(params: {
     for (let dayIndex = 0; dayIndex < daysCount; dayIndex++) {
       const currentDay = days[dayIndex];
       const dayConfig = accommodationPlan[dayIndex];
+      const dayMealConfig = mealPlan[dayIndex];
 
       if (currentDay.length >= maxPlacesPerDay) {
         continue;
       }
 
-      const accommodationReserveMinutes =
-        (dayConfig?.startAccommodationPlaceId ? travelTimes.fromAccommodation : 0) +
-        (dayConfig?.endAccommodationPlaceId ? travelTimes.toAccommodation : 0);
+      const startAccommodation = dayConfig?.startAccommodationPlaceId
+        ? hotelMap.get(dayConfig.startAccommodationPlaceId)
+        : null;
 
-      const effectiveAvailableMinutes =
-        availableMinutesBase -
-        lunchMinutes -
-        dinnerMinutes -
-        accommodationReserveMinutes;
+      const endAccommodation = dayConfig?.endAccommodationPlaceId
+        ? hotelMap.get(dayConfig.endAccommodationPlaceId)
+        : null;
 
-      const estimatedConsumption = estimatePlaceConsumptionMinutes({
-        place,
-        isFirstPlaceOfDay: currentDay.length === 0,
-        transportMode,
+      const fitsInDay = await canPlaceFitInDay({
+        currentDayPlaces: currentDay,
+        candidatePlace: place,
+        dayConfig,
+        dayMealConfig,
+        startAccommodation: startAccommodation
+          ? toRouteLikePoint(startAccommodation)
+          : null,
+        endAccommodation: endAccommodation
+          ? toRouteLikePoint(endAccommodation)
+          : null,
+        startTimeMinutes,
+        endTimeMinutes,
         pace,
-        hasStartAccommodation: Boolean(dayConfig?.startAccommodationPlaceId),
+        transportMode,
       });
 
-      if (
-        usedMinutesPerDay[dayIndex] + estimatedConsumption <=
-        effectiveAvailableMinutes
-      ) {
+      if (fitsInDay) {
         currentDay.push(place);
-        usedMinutesPerDay[dayIndex] += estimatedConsumption;
         placed = true;
         break;
       }
     }
 
     if (!placed) {
-      // momentan locul rămâne neplanificat
+      excludedPlaces.push(place);
     }
   }
 
-  return days;
+  return { days, excludedPlaces };
+}
+
+function canFitStopBeforeEnd(params: {
+  currentMinute: number;
+  travelMinutesToStop: number;
+  stopDurationMinutes: number;
+  endTimeMinutes: number;
+}) {
+  const {
+    currentMinute,
+    travelMinutesToStop,
+    stopDurationMinutes,
+    endTimeMinutes,
+  } = params;
+
+  return currentMinute + travelMinutesToStop + stopDurationMinutes <= endTimeMinutes;
 }
 
 export async function POST(
@@ -426,9 +605,6 @@ export async function POST(
     const pace = normalizePace(body.pace);
     const transportMode = normalizeTransportMode(body.transportMode);
 
-    const includeLunchBreak = Boolean(body.includeLunchBreak);
-    const includeDinnerBreak = Boolean(body.includeDinnerBreak);
-
     if (endTimeMinutes <= startTimeMinutes) {
       return NextResponse.json(
         { message: "End time must be after start time" },
@@ -460,10 +636,22 @@ export async function POST(
 
     const hotelMap = new Map(hotelPlaces.map((hotel) => [hotel.id, hotel]));
 
+    const restaurantPlaces = tripPlaces.filter(
+      (place) =>
+        place.category === TripPlaceCategory.RESTAURANT ||
+        place.category === TripPlaceCategory.CAFE
+    );
+
+    const restaurantMap = new Map(
+      restaurantPlaces.map((restaurant) => [restaurant.id, restaurant])
+    );
+
     const accommodationPlan = normalizeAccommodationPlan(
       body.accommodationPlan,
       daysCount
     );
+
+    const mealPlan = normalizeMealPlan(body.mealPlan, daysCount);
 
     for (const dayPlan of accommodationPlan) {
       if (
@@ -491,8 +679,41 @@ export async function POST(
       }
     }
 
+    for (const dayMeal of mealPlan) {
+      if (dayMeal.lunchPlaceId && !restaurantMap.has(dayMeal.lunchPlaceId)) {
+        return NextResponse.json(
+          {
+            message: `Invalid lunch restaurant for day ${dayMeal.dayNumber}`,
+          },
+          { status: 400 }
+        );
+      }
+
+      if (dayMeal.dinnerPlaceId && !restaurantMap.has(dayMeal.dinnerPlaceId)) {
+        return NextResponse.json(
+          {
+            message: `Invalid dinner restaurant for day ${dayMeal.dayNumber}`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    const mealPlaceIds = new Set<string>();
+
+    for (const dayMeal of mealPlan) {
+      if (dayMeal.lunchPlaceId) {
+        mealPlaceIds.add(dayMeal.lunchPlaceId);
+      }
+
+      if (dayMeal.dinnerPlaceId) {
+        mealPlaceIds.add(dayMeal.dinnerPlaceId);
+      }
+    }
+
     const candidatePlaces: DaySelectionPlace[] = tripPlaces
       .filter((place) => place.category !== TripPlaceCategory.HOTEL)
+      .filter((place) => !mealPlaceIds.has(place.id))
       .map((place) => ({
         id: place.id,
         name: place.name,
@@ -518,18 +739,19 @@ export async function POST(
 
     const sortedPlaces = sortPlacesForSelection(candidatePlaces);
 
-    const selectedPlacesByDay = buildDayPlaceBuckets({
-      sortedPlaces,
-      daysCount,
-      maxPlacesPerDay,
-      startTimeMinutes,
-      endTimeMinutes,
-      pace,
-      transportMode,
-      includeLunchBreak,
-      includeDinnerBreak,
-      accommodationPlan,
-    });
+    const { days: selectedPlacesByDay, excludedPlaces } =
+      await buildDayPlaceBuckets({
+        sortedPlaces,
+        daysCount,
+        maxPlacesPerDay,
+        startTimeMinutes,
+        endTimeMinutes,
+        pace,
+        transportMode,
+        accommodationPlan,
+        mealPlan,
+        hotelMap,
+      });
 
     const optimizedPlacesByDay: DaySelectionPlace[][] = [];
 
@@ -596,12 +818,28 @@ export async function POST(
           });
 
           const reorderedDayPlaces = optimizedResult.orderedPoints
+            .filter(
+              (optimizedPoint) =>
+                optimizedPoint &&
+                typeof optimizedPoint.tripPlaceId === "string" &&
+                optimizedPoint.tripPlaceId.trim()
+            )
             .map((optimizedPoint) =>
               dayPlaces.find((place) => place.id === optimizedPoint.tripPlaceId)
             )
-            .filter(Boolean) as DaySelectionPlace[];
+            .filter((place): place is DaySelectionPlace => Boolean(place));
 
-          optimizedPlacesByDay.push(reorderedDayPlaces);
+          if (reorderedDayPlaces.length !== dayPlaces.length) {
+            console.log("Reorder fallback: invalid or incomplete optimized points", {
+              originalDayPlacesLength: dayPlaces.length,
+              reorderedDayPlacesLength: reorderedDayPlaces.length,
+              orderedPointsLength: optimizedResult.orderedPoints.length,
+            });
+
+            optimizedPlacesByDay.push(dayPlaces);
+          } else {
+            optimizedPlacesByDay.push(reorderedDayPlaces);
+          }
         } catch (error) {
           console.log("Day optimization fallback:", error);
           optimizedPlacesByDay.push(dayPlaces);
@@ -611,7 +849,7 @@ export async function POST(
       }
     }
 
-    const travelTimes = getTravelMinutesByTransport(transportMode);
+    const fallbackTravelTimes = getFallbackTravelMinutesByTransport(transportMode);
     const lunchWindow = getLunchWindowByPace(pace);
     const dinnerWindow = getDinnerWindowByPace(pace);
 
@@ -626,10 +864,9 @@ export async function POST(
     });
 
     const constraintsJson = {
-      includeLunchBreak,
-      includeDinnerBreak,
       maxPlacesPerDay,
       accommodationPlan,
+      mealPlan,
     };
 
     const createdItinerary = await prisma.tripItinerary.create({
@@ -647,30 +884,13 @@ export async function POST(
       },
     });
 
-    const stopCreateData: {
-      itineraryId: string;
-      tripPlaceId?: string;
-      dayNumber: number;
-      stopOrder: number;
-      type: ItineraryStopType;
-      title: string;
-      address?: string | null;
-      latitude?: number | null;
-      longitude?: number | null;
-      startMinute: number;
-      endMinute: number;
-      travelMinutesFromPrevious?: number | null;
-      notes?: string | null;
-    }[] = [];
+    const stopCreateData: StopCreateInput[] = [];
 
     for (let dayIndex = 0; dayIndex < optimizedPlacesByDay.length; dayIndex++) {
       const dayNumber = dayIndex + 1;
       const dayPlaces = optimizedPlacesByDay[dayIndex];
       const dayConfig = accommodationPlan[dayIndex];
-
-      if (dayPlaces.length === 0) {
-        continue;
-      }
+      const dayMealConfig = mealPlan[dayIndex];
 
       const startAccommodation =
         dayConfig.startAccommodationPlaceId
@@ -682,8 +902,29 @@ export async function POST(
           ? hotelMap.get(dayConfig.endAccommodationPlaceId)
           : null;
 
+      const lunchPlace =
+        dayMealConfig?.lunchPlaceId
+          ? restaurantMap.get(dayMealConfig.lunchPlaceId)
+          : null;
+
+      const dinnerPlace =
+        dayMealConfig?.dinnerPlaceId
+          ? restaurantMap.get(dayMealConfig.dinnerPlaceId)
+          : null;
+
+      if (
+        dayPlaces.length === 0 &&
+        !startAccommodation &&
+        !endAccommodation &&
+        !lunchPlace &&
+        !dinnerPlace
+      ) {
+        continue;
+      }
+
       let currentMinute = startTimeMinutes;
       let stopOrder = 1;
+      let currentPoint: RouteLikePoint | null = null;
       let lunchInserted = false;
       let dinnerInserted = false;
 
@@ -704,35 +945,95 @@ export async function POST(
           notes: null,
         });
 
+        currentPoint = toRouteLikePoint(startAccommodation);
         stopOrder += 1;
-        currentMinute += travelTimes.fromAccommodation;
       }
 
-      for (const place of dayPlaces) {
-        if (
-          includeLunchBreak &&
-          !lunchInserted &&
-          currentMinute >= lunchWindow.startMinute
-        ) {
-          stopCreateData.push({
-            itineraryId: createdItinerary.id,
-            dayNumber,
-            stopOrder,
-            type: ItineraryStopType.MEAL,
-            title: "Lunch break",
-            address: null,
-            latitude: null,
-            longitude: null,
-            startMinute: currentMinute,
-            endMinute: currentMinute + lunchWindow.durationMinutes,
-            travelMinutesFromPrevious: 0,
-            notes: null,
+      for (let placeIndex = 0; placeIndex < dayPlaces.length; placeIndex++) {
+        const place = dayPlaces[placeIndex];
+        const placePoint = toRouteLikePoint(place);
+
+        const travelToPlace = await getTravelMinutesBetweenPoints({
+          fromPoint: currentPoint,
+          toPoint: placePoint,
+          transportMode,
+          fallbackMinutes: fallbackTravelTimes.betweenPlaces,
+        });
+
+        const projectedPlaceStartMinute = currentMinute + travelToPlace;
+        const projectedPlaceEndMinute =
+          projectedPlaceStartMinute + place.visitDurationMinutes;
+
+        if (lunchPlace && !lunchInserted) {
+          const lunchPoint = toRouteLikePoint(lunchPlace);
+
+          const travelToLunch = await getTravelMinutesBetweenPoints({
+            fromPoint: currentPoint,
+            toPoint: lunchPoint,
+            transportMode,
+            fallbackMinutes: fallbackTravelTimes.betweenPlaces,
           });
 
-          stopOrder += 1;
-          currentMinute += lunchWindow.durationMinutes;
-          lunchInserted = true;
+          const lunchStartMinute = Math.max(
+            currentMinute + travelToLunch,
+            lunchWindow.earliestStartMinute
+          );
+
+          const lunchEndMinute = lunchStartMinute + lunchWindow.durationMinutes;
+
+          const shouldInsertLunchNow =
+            projectedPlaceEndMinute > lunchWindow.latestStartMinute ||
+            (currentMinute >= lunchWindow.earliestStartMinute &&
+              currentMinute <= lunchWindow.latestStartMinute);
+
+          if (
+            shouldInsertLunchNow &&
+            lunchStartMinute <= lunchWindow.latestStartMinute &&
+            canFitStopBeforeEnd({
+              currentMinute,
+              travelMinutesToStop: travelToLunch,
+              stopDurationMinutes: lunchWindow.durationMinutes,
+              endTimeMinutes,
+            })
+          ) {
+            stopCreateData.push({
+              itineraryId: createdItinerary.id,
+              tripPlaceId: lunchPlace.id,
+              dayNumber,
+              stopOrder,
+              type: ItineraryStopType.MEAL,
+              title: `Lunch at ${lunchPlace.name}`,
+              address: lunchPlace.address,
+              latitude: Number(lunchPlace.latitude),
+              longitude: Number(lunchPlace.longitude),
+              startMinute: lunchStartMinute,
+              endMinute: lunchEndMinute,
+              travelMinutesFromPrevious: travelToLunch,
+              notes: null,
+            });
+
+            currentMinute = lunchEndMinute;
+            currentPoint = lunchPoint;
+            stopOrder += 1;
+            lunchInserted = true;
+          }
         }
+
+        const finalTravelToPlace = await getTravelMinutesBetweenPoints({
+          fromPoint: currentPoint,
+          toPoint: placePoint,
+          transportMode,
+          fallbackMinutes: fallbackTravelTimes.betweenPlaces,
+        });
+
+        if (
+          currentMinute + finalTravelToPlace + place.visitDurationMinutes >
+          endTimeMinutes
+        ) {
+          continue;
+        }
+
+        currentMinute += finalTravelToPlace;
 
         stopCreateData.push({
           itineraryId: createdItinerary.id,
@@ -746,47 +1047,115 @@ export async function POST(
           longitude: place.longitude,
           startMinute: currentMinute,
           endMinute: currentMinute + place.visitDurationMinutes,
-          travelMinutesFromPrevious:
-            stopOrder === 1
-              ? null
-              : startAccommodation && stopOrder === 2
-                ? travelTimes.fromAccommodation
-                : travelTimes.betweenPlaces,
+          travelMinutesFromPrevious: finalTravelToPlace,
           notes: place.notes,
         });
 
-        stopOrder += 1;
         currentMinute += place.visitDurationMinutes;
+        currentPoint = placePoint;
+        stopOrder += 1;
+      }
+
+      if (lunchPlace && !lunchInserted) {
+        const lunchPoint = toRouteLikePoint(lunchPlace);
+
+        const travelToLunch = await getTravelMinutesBetweenPoints({
+          fromPoint: currentPoint,
+          toPoint: lunchPoint,
+          transportMode,
+          fallbackMinutes: fallbackTravelTimes.betweenPlaces,
+        });
+
+        const lunchStartMinute = Math.max(
+          currentMinute + travelToLunch,
+          lunchWindow.earliestStartMinute
+        );
+
+        const lunchEndMinute = lunchStartMinute + lunchWindow.durationMinutes;
 
         if (
-          includeDinnerBreak &&
-          !dinnerInserted &&
-          currentMinute >= dinnerWindow.startMinute
+          lunchStartMinute <= lunchWindow.latestStartMinute &&
+          lunchEndMinute <= endTimeMinutes
         ) {
           stopCreateData.push({
             itineraryId: createdItinerary.id,
+            tripPlaceId: lunchPlace.id,
             dayNumber,
             stopOrder,
             type: ItineraryStopType.MEAL,
-            title: "Dinner break",
-            address: null,
-            latitude: null,
-            longitude: null,
-            startMinute: currentMinute,
-            endMinute: currentMinute + dinnerWindow.durationMinutes,
-            travelMinutesFromPrevious: 0,
+            title: `Lunch at ${lunchPlace.name}`,
+            address: lunchPlace.address,
+            latitude: Number(lunchPlace.latitude),
+            longitude: Number(lunchPlace.longitude),
+            startMinute: lunchStartMinute,
+            endMinute: lunchEndMinute,
+            travelMinutesFromPrevious: travelToLunch,
             notes: null,
           });
 
+          currentMinute = lunchEndMinute;
+          currentPoint = lunchPoint;
           stopOrder += 1;
-          currentMinute += dinnerWindow.durationMinutes;
+          lunchInserted = true;
+        }
+      }
+
+      if (dinnerPlace && !dinnerInserted) {
+        const dinnerPoint = toRouteLikePoint(dinnerPlace);
+
+        const travelToDinner = await getTravelMinutesBetweenPoints({
+          fromPoint: currentPoint,
+          toPoint: dinnerPoint,
+          transportMode,
+          fallbackMinutes: fallbackTravelTimes.betweenPlaces,
+        });
+
+        const dinnerStartMinute = Math.max(
+          currentMinute + travelToDinner,
+          dinnerWindow.earliestStartMinute
+        );
+
+        const dinnerEndMinute = dinnerStartMinute + dinnerWindow.durationMinutes;
+
+        if (dinnerEndMinute <= endTimeMinutes) {
+          stopCreateData.push({
+            itineraryId: createdItinerary.id,
+            tripPlaceId: dinnerPlace.id,
+            dayNumber,
+            stopOrder,
+            type: ItineraryStopType.MEAL,
+            title: `Dinner at ${dinnerPlace.name}`,
+            address: dinnerPlace.address,
+            latitude: Number(dinnerPlace.latitude),
+            longitude: Number(dinnerPlace.longitude),
+            startMinute: dinnerStartMinute,
+            endMinute: dinnerEndMinute,
+            travelMinutesFromPrevious: travelToDinner,
+            notes: null,
+          });
+
+          currentMinute = dinnerEndMinute;
+          currentPoint = dinnerPoint;
+          stopOrder += 1;
           dinnerInserted = true;
-        } else {
-          currentMinute += travelTimes.betweenPlaces;
         }
       }
 
       if (endAccommodation) {
+        const endPoint = toRouteLikePoint(endAccommodation);
+
+        const travelToAccommodation = await getTravelMinutesBetweenPoints({
+          fromPoint: currentPoint,
+          toPoint: endPoint,
+          transportMode,
+          fallbackMinutes: fallbackTravelTimes.toAccommodation,
+        });
+
+        const arrivalMinute = Math.min(
+          currentMinute + travelToAccommodation,
+          endTimeMinutes
+        );
+
         stopCreateData.push({
           itineraryId: createdItinerary.id,
           tripPlaceId: endAccommodation.id,
@@ -797,9 +1166,9 @@ export async function POST(
           address: endAccommodation.address,
           latitude: Number(endAccommodation.latitude),
           longitude: Number(endAccommodation.longitude),
-          startMinute: Math.min(currentMinute, endTimeMinutes),
-          endMinute: Math.min(currentMinute, endTimeMinutes),
-          travelMinutesFromPrevious: travelTimes.toAccommodation,
+          startMinute: arrivalMinute,
+          endMinute: arrivalMinute,
+          travelMinutesFromPrevious: travelToAccommodation,
           notes: null,
         });
       }
@@ -834,6 +1203,14 @@ export async function POST(
       {
         message: "Itinerary generated successfully",
         itinerary: itineraryWithStops,
+        excludedPlaces: excludedPlaces.map((place) => ({
+          id: place.id,
+          name: place.name,
+          address: place.address,
+          visitDurationMinutes: place.visitDurationMinutes,
+          priority: place.priority,
+          isPinned: place.isPinned,
+        })),
       },
       { status: 201 }
     );

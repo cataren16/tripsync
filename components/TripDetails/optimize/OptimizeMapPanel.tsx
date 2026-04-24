@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import MapDaySelector from "@/components/TripDetails/optimize/MapDaySelector";
 import ItineraryMapView from "@/components/TripDetails/optimize/ItineraryMapView";
 import type { DayItineraryUI } from "@/components/TripDetails/OptimizeTripTab";
 
@@ -17,7 +16,7 @@ type OptimizeMapPanelProps = {
 
 export default function OptimizeMapPanel({
   itinerary,
-  itineraryTransportMode
+  itineraryTransportMode,
 }: OptimizeMapPanelProps) {
   const firstDayNumber = useMemo(() => {
     return itinerary.length > 0 ? itinerary[0].dayNumber : 1;
@@ -34,28 +33,32 @@ export default function OptimizeMapPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 className="text-lg font-extrabold text-slate-900">
-            Hartă itinerariu
-          </h3>
-          <p className="mt-1 text-sm text-slate-500">
-            Vizualizare cu markeri pentru stopurile zilei selectate.
-          </p>
-        </div>
-      </div>
+      <div className="flex flex-wrap gap-2">
+        {itinerary.map((day) => {
+          const isActive = day.dayNumber === selectedDayNumber;
 
-      <MapDaySelector
-        days={itinerary}
-        selectedDayNumber={selectedDayNumber}
-        onSelectDay={setSelectedDayNumber}
-      />
+          return (
+            <button
+              key={day.dayNumber}
+              type="button"
+              onClick={() => setSelectedDayNumber(day.dayNumber)}
+              className={`rounded-full px-4 py-2 text-sm font-bold transition ${
+                isActive
+                  ? "bg-gradient-to-r from-rose-500 to-orange-400 text-white shadow-sm"
+                  : "border border-rose-100 bg-white text-slate-700 hover:bg-rose-50"
+              }`}
+            >
+              Ziua {day.dayNumber}
+            </button>
+          );
+        })}
+      </div>
 
       <div className="overflow-hidden rounded-3xl border border-slate-100">
         <ItineraryMapView
-        day={selectedDay}
-        itineraryTransportMode={itineraryTransportMode}
-      />
+          day={selectedDay}
+          itineraryTransportMode={itineraryTransportMode}
+        />
       </div>
     </div>
   );

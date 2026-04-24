@@ -55,12 +55,26 @@ export type DayItineraryUI = {
   totalStops: number;
   totalHours: number;
 };
-
 export type AccommodationPlanDayUI = {
   dayNumber: number;
   startAccommodationPlaceId: string;
   endAccommodationPlaceId: string;
 };
+export type ExcludedPlaceUI = {
+  id: string;
+  name: string;
+  address?: string | null;
+  visitDurationMinutes: number;
+  priority: number;
+  isPinned: boolean;
+};
+
+export type MealPlanDayUI = {
+  dayNumber: number;
+  lunchPlaceId: string;
+  dinnerPlaceId: string;
+};
+
 
 export type ItineraryConfigUI = {
   title: string;
@@ -69,10 +83,9 @@ export type ItineraryConfigUI = {
   endTimeMinutes: number;
   pace: "RELAXED" | "BALANCED" | "INTENSIVE";
   transportMode: "WALKING" | "DRIVING" | "PUBLIC_TRANSPORT" | "MIXED";
-  includeLunchBreak: boolean;
-  includeDinnerBreak: boolean;
   maxPlacesPerDay: number;
   accommodationPlan: AccommodationPlanDayUI[];
+  mealPlan: MealPlanDayUI[];
 };
 
 type OptimizeTripTabProps = {
@@ -191,7 +204,7 @@ export default function OptimizeTripTab({ tripId }: OptimizeTripTabProps) {
   const [itineraryError, setItineraryError] = useState("");
   const [itineraryLoading, setItineraryLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
-
+  const [excludedPlaces, setExcludedPlaces] = useState<ExcludedPlaceUI[]>([]);
   const fetchPlaces = useCallback(async () => {
     try {
       setPlacesLoading(true);
@@ -259,6 +272,7 @@ export default function OptimizeTripTab({ tripId }: OptimizeTripTabProps) {
         );
         setItinerary(null);
         setItineraryTransportMode(null);
+        setExcludedPlaces([]);
         return;
       }
 
@@ -270,6 +284,7 @@ export default function OptimizeTripTab({ tripId }: OptimizeTripTabProps) {
       setItineraryError("A apărut o eroare la încărcarea itinerariului.");
       setItinerary(null);
       setItineraryTransportMode(null);
+      setExcludedPlaces([]);
     } finally {
       setItineraryLoading(false);
     }
@@ -330,6 +345,7 @@ export default function OptimizeTripTab({ tripId }: OptimizeTripTabProps) {
       const mappedDays = mapRawItineraryToDays(data.itinerary || null);
       setItinerary(mappedDays);
       setItineraryTransportMode(data.itinerary?.transportMode || null);
+      setExcludedPlaces(data.excludedPlaces || []);
     } catch (error) {
       console.log("Generate itinerary error:", error);
       setItineraryError("A apărut o eroare la generarea itinerariului.");
@@ -392,6 +408,7 @@ export default function OptimizeTripTab({ tripId }: OptimizeTripTabProps) {
           itinerary={itinerary}
           itineraryTransportMode={itineraryTransportMode}
           onDeleteStop={handleDeleteStop}
+          excludedPlaces={excludedPlaces}
         />
 
         <ItineraryConfigPanel
