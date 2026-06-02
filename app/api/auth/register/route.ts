@@ -2,14 +2,17 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcrypt";
 import { prisma } from "@/lib/prisma";
 
+function isValidEmail(email: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
 
-    const email = body.email;
-    const password = body.password;
-    const name = body.name;
-
+    const email = String(body.email || "").trim().toLowerCase();
+    const password = String(body.password || "");
+    const name = String(body.name || "").trim();
     if (!email || !password) {
       return NextResponse.json(
         { message: "Email and password are required" },
@@ -17,8 +20,22 @@ export async function POST(req: Request) {
       );
     }
 
+    if (!isValidEmail(email)) {
+      return NextResponse.json(
+        { message: "Email invalid." },
+        { status: 400 }
+      );
+    }
+
+    if (password.length < 8) {
+      return NextResponse.json(
+        { message: "Parola trebuie să aibă cel puțin 8 caractere." },
+        { status: 400 }
+      );
+    }
+
     const existingUser = await prisma.user.findUnique({
-      where: { email: email },
+      where: { email },
     });
 
     if (existingUser) {
@@ -32,7 +49,7 @@ export async function POST(req: Request) {
 
     const newUser = await prisma.user.create({
       data: {
-        email: email,
+        email,
         passwordHash: hashedPassword,
         name: name || null,
       },

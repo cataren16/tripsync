@@ -31,14 +31,40 @@ export default function AuthCard({
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
+
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedName = name.trim();
+
+    if (!trimmedEmail) {
+      setError("Te rog introdu adresa de email.");
+      return;
+    }
+
+    if (!password) {
+      setError("Te rog introdu parola.");
+      return;
+    }
+
+    if (isRegister && password.length < 8) {
+      setError("Parola trebuie să aibă cel puțin 8 caractere.");
+      return;
+    }
+
     setLoading(true);
 
     try {
       const url = isRegister ? "/api/auth/register" : "/api/auth/login";
 
       const body = isRegister
-        ? { name, email, password }
-        : { email, password };
+        ? {
+            name: trimmedName,
+            email: trimmedEmail,
+            password,
+          }
+        : {
+            email: trimmedEmail,
+            password,
+          };
 
       const response = await fetch(url, {
         method: "POST",
@@ -51,8 +77,7 @@ export default function AuthCard({
       const data = await response.json();
 
       if (!response.ok) {
-        setError(data.error || "A apărut o eroare.");
-        setLoading(false);
+        setError(data.message || "A apărut o eroare. Încearcă din nou.");
         return;
       }
 
@@ -63,7 +88,7 @@ export default function AuthCard({
         router.refresh();
       }
     } catch {
-      setError("A apărut o eroare de rețea.");
+      setError("Nu s-a putut conecta la server. Verifică internetul.");
     } finally {
       setLoading(false);
     }
@@ -78,7 +103,7 @@ export default function AuthCard({
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-        {isRegister && (
+        {isRegister ? (
           <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/20 px-4 py-4">
             <User size={20} className="text-white/70" />
             <input
@@ -89,7 +114,7 @@ export default function AuthCard({
               className="w-full bg-transparent text-white outline-none placeholder:text-white/50"
             />
           </div>
-        )}
+        ) : null}
 
         <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/20 px-4 py-4">
           <Mail size={20} className="text-white/70" />
@@ -106,27 +131,29 @@ export default function AuthCard({
           <Lock size={20} className="text-white/70" />
           <input
             type="password"
-            placeholder="Parola"
+            placeholder={isRegister ? "Parolă, minim 8 caractere" : "Parola"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="w-full bg-transparent text-white outline-none placeholder:text-white/50"
           />
         </div>
 
-        {!isRegister && (
+        {!isRegister ? (
           <div className="text-right">
-            <button
-              type="button"
-              className="text-sm text-rose-300 transition-colors duration-300 hover:text-orange-200"
+            <Link
+              href="/forgot-password"
+              className="text-sm font-semibold text-rose-300 transition-colors duration-300 hover:text-orange-200"
             >
-              Ai uitat parola?
-            </button>
+              Am uitat parola?
+            </Link>
           </div>
-        )}
+        ) : null}
 
-        {error && (
-          <p className="text-sm text-red-200">{error}</p>
-        )}
+        {error ? (
+          <div className="rounded-2xl border border-red-200/30 bg-red-500/15 px-4 py-3 text-sm font-medium text-red-100">
+            {error}
+          </div>
+        ) : null}
 
         <button
           type="submit"
@@ -134,7 +161,7 @@ export default function AuthCard({
           className="mt-2 flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-rose-500 to-orange-400 py-4 text-lg font-semibold text-white shadow-lg shadow-rose-500/20 transition-all duration-300 hover:scale-[1.02] hover:from-rose-400 hover:to-orange-300 disabled:cursor-not-allowed disabled:opacity-70"
         >
           {loading ? "Se procesează..." : buttonText}
-          {!loading && <ArrowRight size={20} />}
+          {!loading ? <ArrowRight size={20} /> : null}
         </button>
       </form>
 

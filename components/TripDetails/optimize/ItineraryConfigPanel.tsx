@@ -112,7 +112,11 @@ function SegmentedSelector<T extends string>({
           <span className="text-sm font-medium">Alege o variantă</span>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div
+         className={`grid grid-cols-1 gap-2 ${
+         options.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3"
+          }`}
+        >
           {options.map((option) => {
             const isActive = option.value === value;
 
@@ -222,7 +226,7 @@ export default function ItineraryConfigPanel({
     "BALANCED"
   );
   const [transportMode, setTransportMode] = useState<
-    "WALKING" | "DRIVING" | "PUBLIC_TRANSPORT" | "MIXED"
+    "WALKING" | "DRIVING" 
   >("WALKING");
 
   const [maxPlacesPerDay, setMaxPlacesPerDay] = useState(3);
@@ -459,18 +463,16 @@ export default function ItineraryConfigPanel({
           ]}
         />
 
-        <SegmentedSelector
-          label="Transport"
-          icon={<Route className="h-4 w-4 text-emerald-500" />}
-          value={transportMode}
-          onChange={setTransportMode}
-          options={[
-            { value: "WALKING", label: "Mers pe jos" },
-            { value: "DRIVING", label: "Mașină" },
-            { value: "PUBLIC_TRANSPORT", label: "Public" },
-            { value: "MIXED", label: "Mixt" },
-          ]}
-        />
+    <SegmentedSelector
+     label="Transport"
+     icon={<Route className="h-4 w-4 text-emerald-500" />}
+      value={transportMode}
+      onChange={setTransportMode}
+      options={[
+    { value: "WALKING", label: "Mers pe jos" },
+    { value: "DRIVING", label: "Mașină" },
+  ]}
+/>
 
         <StepperField
           label="Număr maxim de obiective / zi"

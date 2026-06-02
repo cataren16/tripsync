@@ -88,7 +88,11 @@ export default async function TripDetailsPage({
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-slate-50 text-slate-800">
-      <Header userName="Utilizator" />
+      <Header userName={
+    members.find((member: any) => member.id === currentUser.userId)?.name ||
+    members.find((member: any) => member.id === currentUser.userId)?.email ||
+    "Utilizator"
+  } />
 
       <main className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-8">
         <TripDetailsContent

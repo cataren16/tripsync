@@ -3,12 +3,16 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { prisma } from "@/lib/prisma";
 
+function isValidEmail(email: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
 
-    const email = body.email;
-    const password = body.password;
+    const email = String(body.email || "").trim().toLowerCase();
+    const password = String(body.password || "");
 
     if (!email || !password) {
       return NextResponse.json(
@@ -17,8 +21,15 @@ export async function POST(req: Request) {
       );
     }
 
+    if (!isValidEmail(email)) {
+      return NextResponse.json(
+        { message: "Email invalid." },
+        { status: 400 }
+      );
+    }
+
     const user = await prisma.user.findUnique({
-      where: { email: email },
+      where: { email },
     });
 
     if (!user) {
@@ -37,12 +48,19 @@ export async function POST(req: Request) {
       );
     }
 
+    if (!process.env.JWT_SECRET) {
+      return NextResponse.json(
+        { message: "Missing JWT_SECRET" },
+        { status: 500 }
+      );
+    }
+
     const token = jwt.sign(
       {
         userId: user.id,
         email: user.email,
       },
-      process.env.JWT_SECRET as string,
+      process.env.JWT_SECRET,
       {
         expiresIn: "7d",
       }
@@ -62,7 +80,7 @@ export async function POST(req: Request) {
 
     response.cookies.set("token", token, {
       httpOnly: true,
-      secure: false,
+      secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: "/",
       maxAge: 60 * 60 * 24 * 7,
